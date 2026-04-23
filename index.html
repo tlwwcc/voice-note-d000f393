@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="语音速记">
+<meta name="theme-color" content="#0b0f17">
+<title>🎤 语音速记</title>
+<meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<link rel="apple-touch-icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'><rect width='180' height='180' rx='40' fill='%23d29922'/><text x='90' y='130' font-size='120' text-anchor='middle'>🎤</text></svg>">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    background: linear-gradient(180deg, #0b0f17 0%, #161b22 100%);
+    color: #e6edf3;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: env(safe-area-inset-top) 20px env(safe-area-inset-bottom);
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .top { text-align: center; padding: 24px 0 12px; }
+  .top h1 { font-size: 1.4em; font-weight: 600;
+    background: linear-gradient(120deg, #ff7b72, #d29922, #58a6ff);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { font-size: 0.85em; color: #8b949e; margin-top: 4px; }
+  .main { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 20px 0; }
+  #btn { width: 200px; height: 200px; border-radius: 50%; border: none;
+    font-size: 80px; color: #fff;
+    background: linear-gradient(135deg, #d9534f, #c9302c);
+    box-shadow: 0 16px 48px rgba(217,83,79,0.4), inset 0 -4px 12px rgba(0,0,0,0.2);
+    cursor: pointer;
+    transition: transform 0.15s, box-shadow 0.3s;
+    outline: none;
+  }
+  #btn:active { transform: scale(0.92); }
+  #btn.recording {
+    background: linear-gradient(135deg, #28a745, #1e7e34);
+    box-shadow: 0 16px 48px rgba(40,167,69,0.5);
+    animation: pulse 1.2s infinite;
+  }
+  #btn.processing { background: linear-gradient(135deg,#6c757d,#495057); cursor: wait; }
+  @keyframes pulse { 0%,100% {transform: scale(1);} 50% {transform: scale(1.06);} }
+  #status { margin-top: 28px; font-size: 1.05em; color: #58a6ff; min-height: 1.3em; text-align: center; font-weight: 500; }
+  #result { margin: 20px 0; padding: 18px; background: #161b22; border: 1px solid #30363d;
+    border-radius: 14px; min-height: 60px; font-size: 0.95em; line-height: 1.6;
+    display: none; white-space: pre-wrap; word-break: break-word;
+  }
+  #result.ok { display: block; border-left: 3px solid #3fb950; }
+  #result.err { display: block; border-left: 3px solid #f85149; color: #ffa198; }
+  .log { font-size: 0.75em; color: #6e7681; margin-top: 14px; max-height: 120px; overflow-y: auto; padding: 8px; background: #0d1117; border-radius: 8px; font-family: "SF Mono", Menlo, monospace; line-height: 1.5; }
+  .log div { margin: 2px 0; }
+  .hint { font-size: 0.78em; color: #6e7681; text-align: center; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>🎤 语音 AI 速记</h1>
+  <div class="sub">豆包 ASR + 轻整理 → 滴答收集箱 · v5</div>
+</div>
+<div class="main">
+  <button id="btn" aria-label="录音">●</button>
+  <div id="status">点一下开始</div>
+  <div class="hint">点按钮开始/停止；识别几秒，会自动存滴答</div>
+  <div id="result"></div>
+  <div class="log" id="log"></div>
+</div>
+
+<script>
+const CFG = {
+  ASR_APP_KEY: "8379878686",
+  ASR_ACCESS_KEY: "sFT9ltHrTLlM2059_3k_cK-g3yatTC8h",
+  ASR_RESOURCE: "volc.seedasr.auc",
+  ASR_SUBMIT: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit",
+  ASR_QUERY: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/query",
+  CHAT_TOKEN: "Bearer ark-ac766ea7-dbe7-4bd6-86f3-f07dfe6ce6b5-530fd",
+  CHAT_URL: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+  CHAT_MODEL: "doubao-seed-2-0-lite-260215",
+  DIDA_TOKEN: "Bearer dp_8b3d2f87f1df41e687f5403e06f6d0be",
+  DIDA_URL: "https://api.dida365.com/open/v1/task",
+  SYS_PROMPT: "你是语音速记整理助手。任务: 把用户口述的文字做轻度整理。规则: 1) 删除口水词(嗯、那个、就是说、然后呢、这个这个) 2) 修正明显错别字和断句 3) 保留原意和说话口吻, 禁止总结、扩写、分点 4) 输出 1-3 句完整话, 纯文本无 markdown 无列表 5) 不加任何前缀(如整理后:)直接给结果。",
+};
+
+const btn = document.getElementById("btn");
+const status = document.getElementById("status");
+const result = document.getElementById("result");
+const logEl = document.getElementById("log");
+
+function log(s) {
+  const d = document.createElement("div");
+  const ts = new Date().toLocaleTimeString();
+  d.textContent = `[${ts}] ${s}`;
+  logEl.appendChild(d);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function uuid() {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => {
+    const r = Math.random() * 16 | 0;
+    return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16);
+  });
+}
+
+let mediaRecorder = null;
+let chunks = [];
+let stream = null;
+let state = "idle"; // idle, recording, processing
+
+function setState(newState) {
+  state = newState;
+  btn.className = "";
+  if (newState === "recording") btn.classList.add("recording");
+  if (newState === "processing") btn.classList.add("processing");
+  btn.disabled = (newState === "processing");
+}
+
+async function ensureMic() {
+  if (stream) return;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    log("✓ 麦克风授权");
+  } catch (e) {
+    throw new Error("拿不到麦克风: " + e.message);
+  }
+}
+
+async function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(fr.result.split(",")[1]);
+    fr.onerror = reject;
+    fr.readAsDataURL(blob);
+  });
+}
+
+// 把任何音频 blob (webm/mp4/ogg/...) 解码并重新封装成 WAV 16kHz mono 16bit
+async function blobToWav16kMono(blob) {
+  const arrayBuf = await blob.arrayBuffer();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ac = new AC();
+  const audioBuf = await ac.decodeAudioData(arrayBuf.slice(0));
+  // 混成单声道
+  const inRate = audioBuf.sampleRate;
+  const inLen = audioBuf.length;
+  const ch0 = audioBuf.getChannelData(0);
+  const chN = audioBuf.numberOfChannels > 1 ? audioBuf.getChannelData(1) : null;
+  const mono = new Float32Array(inLen);
+  for (let i = 0; i < inLen; i++) mono[i] = chN ? (ch0[i] + chN[i]) / 2 : ch0[i];
+
+  // 线性插值重采样到 16kHz
+  const outRate = 16000;
+  const outLen = Math.floor(inLen * outRate / inRate);
+  const out = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const srcIdx = i * inRate / outRate;
+    const i0 = Math.floor(srcIdx);
+    const i1 = Math.min(i0 + 1, inLen - 1);
+    const frac = srcIdx - i0;
+    const s = mono[i0] * (1 - frac) + mono[i1] * frac;
+    out[i] = Math.max(-32768, Math.min(32767, Math.round(s * 32767)));
+  }
+
+  // 封装 WAV header
+  const dataSize = out.length * 2;
+  const buf = new ArrayBuffer(44 + dataSize);
+  const dv = new DataView(buf);
+  const ws = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  ws(0, "RIFF");
+  dv.setUint32(4, 36 + dataSize, true);
+  ws(8, "WAVE");
+  ws(12, "fmt ");
+  dv.setUint32(16, 16, true);          // fmt chunk size
+  dv.setUint16(20, 1, true);            // PCM format
+  dv.setUint16(22, 1, true);            // mono
+  dv.setUint32(24, outRate, true);      // sample rate
+  dv.setUint32(28, outRate * 2, true);  // byte rate
+  dv.setUint16(32, 2, true);            // block align
+  dv.setUint16(34, 16, true);           // bits per sample
+  ws(36, "data");
+  dv.setUint32(40, dataSize, true);
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < out.length; i++) {
+    const v = out[i];
+    bytes[44 + i * 2] = v & 0xff;
+    bytes[44 + i * 2 + 1] = (v >> 8) & 0xff;
+  }
+  ac.close();
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+async function startRecording() {
+  try {
+    await ensureMic();
+  } catch (e) {
+    showError(e.message);
+    return;
+  }
+  chunks = [];
+  mediaRecorder = new MediaRecorder(stream);
+  mediaRecorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+  mediaRecorder.onstop = onStopRecording;
+  mediaRecorder.start();
+  setState("recording");
+  status.textContent = "🎙 录音中 · 再点停止";
+  log("录音开始 · mimeType=" + mediaRecorder.mimeType);
+}
+
+function stopRecording() {
+  if (!mediaRecorder || mediaRecorder.state === "inactive") return;
+  mediaRecorder.stop();
+  setState("processing");
+  status.textContent = "⏳ 处理中...";
+}
+
+async function onStopRecording() {
+  try {
+    const origBlob = new Blob(chunks, { type: mediaRecorder.mimeType });
+    log("原始 blob: " + Math.round(origBlob.size/1024) + "KB · " + origBlob.type);
+
+    status.textContent = "🔄 转 WAV...";
+    const wavBlob = await blobToWav16kMono(origBlob);
+    log("WAV blob: " + Math.round(wavBlob.size/1024) + "KB");
+
+    const b64 = await blobToBase64(wavBlob);
+    log("base64 长度: " + b64.length);
+
+    status.textContent = "🧠 豆包识别中...";
+    const rawText = await doubaoASR(b64, "audio/wav");
+    log("识别: " + rawText);
+
+    status.textContent = "✏️ 整理中...";
+    const cleaned = await doubaoChat(rawText);
+    log("整理: " + cleaned);
+
+    status.textContent = "📥 存滴答...";
+    const saved = await saveToDida(cleaned, rawText);
+    log("滴答 ID: " + saved.id);
+
+    showOK(cleaned, rawText);
+    setState("idle");
+    status.textContent = "✅ 已记 · 再点录下一条";
+    if (navigator.vibrate) navigator.vibrate([80, 50, 80]);
+  } catch (e) {
+    showError(e.message);
+    setState("idle");
+    status.textContent = "❌ 失败 · 点重试";
+  }
+}
+
+async function doubaoASR(base64Audio, mimeType) {
+  const reqId = uuid();
+  // 根据 mimeType 选 format
+  let fmt = "m4a";
+  if (mimeType.includes("webm")) fmt = "webm";
+  else if (mimeType.includes("mp4") || mimeType.includes("aac")) fmt = "m4a";
+  else if (mimeType.includes("wav")) fmt = "wav";
+  else if (mimeType.includes("ogg")) fmt = "ogg";
+
+  const submitResp = await fetch(CFG.ASR_SUBMIT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Api-App-Key": CFG.ASR_APP_KEY,
+      "X-Api-Access-Key": CFG.ASR_ACCESS_KEY,
+      "X-Api-Resource-Id": CFG.ASR_RESOURCE,
+      "X-Api-Request-Id": reqId,
+      "X-Api-Sequence": "-1",
+    },
+    body: JSON.stringify({
+      user: { uid: "xdragon" },
+      audio: { data: base64Audio, format: fmt, codec: "raw", rate: 16000, bits: 16, channel: 1 },
+      request: { model_name: "bigmodel", enable_punc: true, enable_itn: true },
+    }),
+  });
+  const submitTxt = await submitResp.text();
+  log("submit HTTP " + submitResp.status + " status=" + (submitResp.headers.get("X-Api-Status-Code") || "-") + " body=" + submitTxt.slice(0, 120));
+  if (!submitResp.ok) throw new Error("ASR submit HTTP " + submitResp.status + ": " + submitTxt.slice(0, 80));
+  const apiSt = submitResp.headers.get("X-Api-Status-Code");
+  if (apiSt && apiSt !== "20000000") throw new Error("ASR submit status=" + apiSt + " msg=" + submitResp.headers.get("X-Api-Message"));
+
+  // 轮询 query
+  for (let i = 0; i < 15; i++) {
+    await new Promise(r => setTimeout(r, 1000));
+    const q = await fetch(CFG.ASR_QUERY, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Api-App-Key": CFG.ASR_APP_KEY,
+        "X-Api-Access-Key": CFG.ASR_ACCESS_KEY,
+        "X-Api-Resource-Id": CFG.ASR_RESOURCE,
+        "X-Api-Request-Id": reqId,
+      },
+      body: "{}",
+    });
+    const qTxt = await q.text();
+    const apiSt = q.headers.get("X-Api-Status-Code") || "-";
+    log(`q${i+1} HTTP${q.status} st=${apiSt} body=${qTxt.slice(0, 150)}`);
+    let j;
+    try { j = JSON.parse(qTxt); } catch (e) { continue; }
+    if (j.result && j.result.text) return j.result.text;
+    // 20000001 / 20000002 等是 "进行中" 状态;其他非成功状态抛错
+    if (apiSt && apiSt !== "20000000" && apiSt !== "20000001" && apiSt !== "20000002" && apiSt !== "-") {
+      throw new Error("ASR status=" + apiSt + " msg=" + (q.headers.get("X-Api-Message") || qTxt.slice(0, 80)));
+    }
+  }
+  throw new Error("ASR 超时 15s");
+}
+
+async function doubaoChat(rawText) {
+  const r = await fetch(CFG.CHAT_URL, {
+    method: "POST",
+    headers: { "Authorization": CFG.CHAT_TOKEN, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: CFG.CHAT_MODEL,
+      temperature: 0.2,
+      messages: [
+        { role: "system", content: CFG.SYS_PROMPT },
+        { role: "user", content: rawText },
+      ],
+    }),
+  });
+  if (!r.ok) throw new Error("chat 失败 " + r.status);
+  const j = await r.json();
+  return j.choices[0].message.content.trim();
+}
+
+async function saveToDida(title, rawContent) {
+  const r = await fetch(CFG.DIDA_URL, {
+    method: "POST",
+    headers: { "Authorization": CFG.DIDA_TOKEN, "Content-Type": "application/json" },
+    body: JSON.stringify({ title, content: rawContent, timeZone: "Asia/Shanghai" }),
+  });
+  if (!r.ok) throw new Error("滴答失败 " + r.status);
+  return await r.json();
+}
+
+function showOK(cleaned, raw) {
+  result.className = "ok";
+  result.textContent = `✨ ${cleaned}\n\n─── 原声 ───\n${raw}`;
+}
+
+function showError(msg) {
+  result.className = "err";
+  result.textContent = "❌ " + msg;
+  log("ERR " + msg);
+}
+
+btn.addEventListener("click", async () => {
+  if (state === "idle") await startRecording();
+  else if (state === "recording") stopRecording();
+});
+
+log("PWA 已加载 · " + (location.protocol === "https:" ? "HTTPS ✓" : "HTTP ⚠"));
+if (!navigator.mediaDevices || !window.MediaRecorder) {
+  showError("浏览器不支持 MediaRecorder（需要 iOS 14.5+ Safari）");
+}
+</script>
+</body>
+</html>
